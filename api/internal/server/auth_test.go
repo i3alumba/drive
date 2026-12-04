@@ -8,6 +8,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 )
 
 func TestDecodeAuthIdentity(t *testing.T) {
@@ -110,6 +111,49 @@ func TestAuthMiddlewareFailsClosedAndKeepsStorageOwner(t *testing.T) {
 			handler.ServeHTTP(recorder, req)
 			if recorder.Code != tt.status || called != (tt.status == 200) {
 				t.Fatalf("status=%d handlerCalled=%v", recorder.Code, called)
+			}
+		})
+	}
+}
+
+func TestAuthOutageReturns503WithoutAdmittingRequest(t *testing.T) {
+	for _, scenario := range []string{"503", "timeout", "connection refused", "redirect", "invalid token"} {
+		t.Run(scenario, func(t *testing.T) {
+			upstream := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				switch scenario {
+				case "timeout":
+					time.Sleep(50 * time.Millisecond)
+				case "invalid token":
+					w.WriteHeader(http.StatusUnauthorized)
+					return
+				case "redirect":
+					w.Header().Set("Location", "https://example.invalid/")
+					w.WriteHeader(http.StatusFound)
+					return
+				}
+				w.WriteHeader(http.StatusServiceUnavailable)
+			}))
+			defer upstream.Close()
+			validator := NewAuthValidator(upstream.URL + "/api/user/")
+			trustAuthFixture(t, validator, upstream)
+			if scenario == "timeout" {
+				validator.client.Timeout = 10 * time.Millisecond
+			}
+			if scenario == "connection refused" {
+				upstream.Close()
+			}
+			called := false
+			handler := validator.Middleware(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { called = true }))
+			req := httptest.NewRequest("GET", "/api/spaces", nil)
+			req.Header.Set("Authorization", "Bearer fixture")
+			response := httptest.NewRecorder()
+			handler.ServeHTTP(response, req)
+			want := http.StatusServiceUnavailable
+			if scenario == "invalid token" {
+				want = http.StatusUnauthorized
+			}
+			if response.Code != want || called {
+				t.Fatalf("status=%d want=%d handler called=%v", response.Code, want, called)
 			}
 		})
 	}
