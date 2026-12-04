@@ -283,6 +283,41 @@ for (const name of ["movie.MKV", "movie.AVI"]) {
   });
 }
 
+test("temporary Auth outage preserves the prepared player and retries status without another conversion", async ({
+  page,
+  context,
+}) => {
+  const state = await fixture(context);
+  await openVideo(page, "movie.MKV");
+  await page
+    .getByRole("button", { name: "Prepare video stream", exact: true })
+    .click();
+  const video = page.getByLabel("Prepared video stream");
+  await expect(video).toBeVisible();
+  await video.evaluate((element) => {
+    element.setAttribute("data-auth-test", "original");
+  });
+  let failures = 0;
+  await page.route(`**/api/video-previews/${id}`, (route) => {
+    if (route.request().method() !== "GET") return route.fallback();
+    failures++;
+    return route.fulfill({
+      status: 503,
+      json: { error: "authentication temporarily unavailable" },
+    });
+  });
+  await expect.poll(() => failures).toBeGreaterThanOrEqual(2);
+  await expect(video).toHaveAttribute("data-auth-test", "original");
+  await expect(
+    page.getByText("Stream status is unknown.", { exact: false }),
+  ).toHaveCount(0);
+  await page.unroute(`**/api/video-previews/${id}`);
+  state.published = 2;
+  state.phase = "complete";
+  await expect(page.getByText("Preparation complete.")).toBeVisible();
+  expect(state.posts).toBe(1);
+});
+
 test("source staging is shown honestly without advertising playable media", async ({
   page,
   context,
