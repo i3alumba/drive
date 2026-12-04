@@ -7,7 +7,11 @@ import {
   Slider,
   Typography,
 } from "@mui/material";
-import { AccessDeniedError, apiFetch } from "../api";
+import {
+  AccessDeniedError,
+  AuthenticationUnavailableError,
+  apiFetch,
+} from "../api";
 import { VideoStreamPlayer } from "./VideoStreamPlayer";
 
 type PreviewState =
@@ -166,6 +170,10 @@ export function PreparedVideo({ path, space }: Props) {
           cache: "no-store",
         });
         if (controller.signal.aborted || currentJob.current !== id) return;
+        if (response.status === 503) {
+          timer = setTimeout(poll, 2000);
+          return;
+        }
         if (!response.ok) {
           if (
             response.status === 404 ||
@@ -189,7 +197,9 @@ export function PreparedVideo({ path, space }: Props) {
         if (activeStates.has(next.status)) timer = setTimeout(poll, 2000);
       } catch (error) {
         if (controller.signal.aborted || currentJob.current !== id) return;
-        if (error instanceof AccessDeniedError) {
+        if (error instanceof AuthenticationUnavailableError) {
+          timer = setTimeout(poll, 2000);
+        } else if (error instanceof AccessDeniedError) {
           unavailable("Access to this video is no longer granted.", true);
         } else {
           setJob((previous) =>

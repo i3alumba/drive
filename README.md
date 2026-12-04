@@ -26,10 +26,21 @@ Auth HTTP redirects are rejected.
 Browser mutations require an explicit bearer header. Cookie authentication is
 read-only (`GET`/`HEAD`), including media elements; a cookie-only cross-site POST
 cannot mutate files. Missing/invalid credentials return 401, a missing Drive
-grant 403, and unconfigured Auth 503. Upstream validation/network failures
-currently return 401 rather than 503; they still fail closed. The frontend
+grant 403, and unconfigured/unavailable Auth 503. Network failures, timeouts,
+upstream redirects and unexpected non-success responses fail closed with 503,
+without treating an outage as expired credentials. The frontend
 explains access denial without exposing file lists, disables mutations, and
 offers retry/Dashboard navigation.
+
+Drive renews access tokens shortly before expiration during API polling, and
+retries a rejected request once after refreshing credentials (including uploads).
+Concurrent refresh requests within Drive share one refresh; Web Locks also
+serialize Drive refreshes across tabs when available. Rotated refresh cookies
+retain the shared-domain, Secure and SameSite policy. Temporary API/Auth failures
+leave the viewer open and allow retry; only missing/rejected refresh credentials
+or a repeated 401 after refresh navigate to login. This does not change the token
+lifetimes or central Auth service. Browser media requests use the updated access
+cookie; no reload or viewer navigation is needed for routine renewal.
 
 Checks: package-wide Go commands below, frontend `npm run build` and
 `npm run test:theme` (theme plus mocked access/bearer regressions).

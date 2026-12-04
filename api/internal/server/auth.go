@@ -96,9 +96,13 @@ func (v *AuthValidator) Middleware(next http.Handler) http.Handler {
 			writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "missing bearer token"})
 			return
 		}
-		user, ok := v.Validate(r.Context(), token)
-		if !ok {
-			writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "invalid bearer token"})
+		user, status := v.validateStatus(r.Context(), token)
+		if status != http.StatusOK {
+			message := "invalid bearer token"
+			if status == http.StatusServiceUnavailable {
+				message = "authentication temporarily unavailable"
+			}
+			writeJSON(w, status, map[string]string{"error": message})
 			return
 		}
 		if !user.DriveAllowed {
@@ -110,30 +114,37 @@ func (v *AuthValidator) Middleware(next http.Handler) http.Handler {
 }
 
 func (v *AuthValidator) Validate(ctx context.Context, token string) (User, bool) {
+	user, status := v.validateStatus(ctx, token)
+	return user, status == http.StatusOK
+}
+
+func (v *AuthValidator) validateStatus(ctx context.Context, token string) (User, int) {
 	if v == nil || v.client == nil {
-		return User{}, false
+		return User{}, http.StatusServiceUnavailable
 	}
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
-
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, v.validateURL, nil)
 	if err != nil {
-		return User{}, false
+		return User{}, http.StatusServiceUnavailable
 	}
 	req.Header.Set("Authorization", "Bearer "+token)
 	resp, err := v.client.Do(req)
 	if err != nil {
-		return User{}, false
+		return User{}, http.StatusServiceUnavailable
 	}
 	defer resp.Body.Close()
+	if resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden {
+		return User{}, http.StatusUnauthorized
+	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return User{}, false
+		return User{}, http.StatusServiceUnavailable
 	}
 	user, err := decodeUser(resp)
 	if err != nil || user.ID == "" || user.Username == "" {
-		return User{}, false
+		return User{}, http.StatusUnauthorized
 	}
-	return user, true
+	return user, http.StatusOK
 }
 
 func (v *AuthValidator) Valid(ctx context.Context, token string) bool {
